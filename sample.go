@@ -170,6 +170,8 @@ func (s *ExpDecaySample) update(t time.Time, v int64) {
 	s.count++
 	if s.values.Size() == s.reservoirSize {
 		s.values.Pop()
+	} else {
+		s.values.growIfFull(s.reservoirSize)
 	}
 	s.values.Push(expDecaySample{
 		k: math.Exp(t.Sub(s.t0).Seconds()*s.alpha) / rand.Float64(),
@@ -547,13 +549,32 @@ type expDecaySample struct {
 }
 
 func newExpDecaySampleHeap(reservoirSize int) *expDecaySampleHeap {
-	return &expDecaySampleHeap{make([]expDecaySample, 0, reservoirSize)}
+	h := new(expDecaySampleHeap)
+	h.growIfFull(reservoirSize)
+	return h
 }
 
 // expDecaySampleHeap is a min-heap of expDecaySamples.
 // The internal implementation is copied from the standard library's container/heap
 type expDecaySampleHeap struct {
 	s []expDecaySample
+}
+
+// Grow in stages so rarely updated samples don't reserve the entire reservoir.
+func (h *expDecaySampleHeap) growIfFull(reservoirSize int) {
+	if len(h.s) < cap(h.s) {
+		return
+	}
+	next := reservoirSize
+	for _, size := range [...]int{8, 64, 256} {
+		if size > cap(h.s) && size < reservoirSize {
+			next = size
+			break
+		}
+	}
+	values := make([]expDecaySample, len(h.s), next)
+	copy(values, h.s)
+	h.s = values
 }
 
 func (h *expDecaySampleHeap) Clear() {
