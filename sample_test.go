@@ -66,6 +66,22 @@ func BenchmarkExpDecaySample1028(b *testing.B) {
 	benchmarkSample(b, NewExpDecaySample(1028, 0.015))
 }
 
+func BenchmarkExpDecaySampleGrowth0(b *testing.B)    { benchmarkExpDecaySampleGrowth(b, 0) }
+func BenchmarkExpDecaySampleGrowth8(b *testing.B)    { benchmarkExpDecaySampleGrowth(b, 8) }
+func BenchmarkExpDecaySampleGrowth64(b *testing.B)   { benchmarkExpDecaySampleGrowth(b, 64) }
+func BenchmarkExpDecaySampleGrowth256(b *testing.B)  { benchmarkExpDecaySampleGrowth(b, 256) }
+func BenchmarkExpDecaySampleGrowth1028(b *testing.B) { benchmarkExpDecaySampleGrowth(b, 1028) }
+
+func benchmarkExpDecaySampleGrowth(b *testing.B, n int) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		s := NewExpDecaySample(1028, 0.015)
+		for j := 0; j < n; j++ {
+			s.Update(int64(j))
+		}
+	}
+}
+
 func BenchmarkUniformSample257(b *testing.B) {
 	benchmarkSample(b, NewUniformSample(257))
 }
@@ -166,6 +182,43 @@ func TestExpDecaySampleNanosecondRegression(t *testing.T) {
 	avg /= float64(len(v))
 	if avg > 16 || avg < 14 {
 		t.Errorf("out of range [14, 16]: %v\n", avg)
+	}
+}
+
+func TestExpDecaySampleGrowth(t *testing.T) {
+	for _, tc := range []struct {
+		limit int
+		caps  []int
+	}{
+		{3, []int{3}},
+		{32, []int{8, 32}},
+		{100, []int{8, 64, 100}},
+		{1028, []int{8, 64, 256, 1028}},
+	} {
+		s := NewExpDecaySample(tc.limit, 0.015).(*ExpDecaySample)
+		if got := cap(s.values.s); got != tc.caps[0] {
+			t.Fatalf("limit %d: initial capacity %d, want %d", tc.limit, got, tc.caps[0])
+		}
+		for _, want := range tc.caps {
+			for i := s.Size() + 1; i <= want; i++ {
+				s.Update(int64(i))
+				if got := cap(s.values.s); got != want {
+					t.Fatalf("limit %d after %d updates: capacity %d, want %d", tc.limit, i, got, want)
+				}
+			}
+			s.rescaleIfNeeded(s.t1.Add(time.Nanosecond))
+			if s.Size() != want || cap(s.values.s) != want || s.Sum() != int64(want*(want+1)/2) {
+				t.Fatalf("limit %d: lost values growing to %d", tc.limit, want)
+			}
+		}
+		s.Update(0)
+		if s.Size() != tc.limit || s.Count() != int64(tc.limit+1) || cap(s.values.s) != tc.limit {
+			t.Fatalf("limit %d: unexpected size, count or capacity after replacement", tc.limit)
+		}
+		s.Clear()
+		if s.Size() != 0 || cap(s.values.s) != tc.limit {
+			t.Fatalf("limit %d: Clear should reuse the backing array", tc.limit)
+		}
 	}
 }
 
